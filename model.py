@@ -542,12 +542,115 @@ def train_and_evaluate() -> dict:
     )
     save_results(results)
 
+    # ------------------------------------------------------------------
+    # 8. Leave-one-battery-out cross-validation
+    # ------------------------------------------------------------------
+    print("Leave-One-Battery-Out Cross Validation (XGBoost)")
+    print("=" * 62)
+    lobo_cross_validation(df, FEATURES, TARGET)
+
     return {
         "linear_regression": lr_model,
         "random_forest":     rf_model,
         "xgboost":           xgb_model,
         "xgboost_no_cycle":  xgb_nc_model,
     }
+
+
+# ---------------------------------------------------------------------------
+# Leave-one-battery-out cross-validation
+# ---------------------------------------------------------------------------
+
+
+def lobo_cross_validation(
+    df: pd.DataFrame,
+    features: list[str],
+    target: str,
+) -> pd.DataFrame:
+    """Run leave-one-battery-out (LOBO) cross-validation with XGBoost.
+
+    In each of the 14 folds one battery is held out as the test set and
+    the model is trained on the remaining 13 batteries.  This provides a
+    robust estimate of cross-battery generalisation by ensuring every
+    battery appears in the test set exactly once.
+
+    The XGBoost hyperparameters are identical to those used in
+    :func:`train_xgboost` (n_estimators=300, learning_rate=0.05,
+    max_depth=6, random_state=42).
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Fully processed DataFrame with a ``battery_id`` column.
+    features : list[str]
+        Feature columns to use for training and prediction.
+    target : str
+        Name of the target column (``"rul"`` in this project).
+
+    Returns
+    -------
+    pd.DataFrame
+        Per-fold results DataFrame with columns ``battery_id``, ``r2``,
+        ``mae``, ``rmse``, plus a summary row for mean and std.
+    """
+    battery_ids = sorted(df["battery_id"].unique().tolist())
+    fold_records: list[dict] = []
+
+    divider = "-" * 54
+    header  = f"  {'Fold (test battery)':<22} {'R²':>8} {'MAE':>10} {'RMSE':>10}"
+    print(header)
+    print(divider)
+
+    for bid in battery_ids:
+        train_mask = df["battery_id"] != bid
+        X_train = df.loc[train_mask,  features]
+        y_train = df.loc[train_mask,  target]
+        X_test  = df.loc[~train_mask, features]
+        y_test  = df.loc[~train_mask, target]
+
+        model = XGBRegressor(
+            n_estimators=300,
+            learning_rate=0.05,
+            max_depth=6,
+            random_state=42,
+            n_jobs=-1,
+            verbosity=0,
+        )
+        model.fit(X_train, y_train)
+        y_pred = model.predict(X_test)
+
+        metrics = _compute_metrics(y_test.values, y_pred)
+        fold_records.append({"battery_id": bid, **metrics})
+
+        print(
+            f"  Battery {bid:<15}         "
+            f"{metrics['r2']:>8.4f} "
+            f"{metrics['mae']:>10.2f} "
+            f"{metrics['rmse']:>10.2f}"
+        )
+
+    print(divider)
+
+    # Summary rows: mean and std across folds
+    r2_vals   = np.array([r["r2"]   for r in fold_records])
+    mae_vals  = np.array([r["mae"]  for r in fold_records])
+    rmse_vals = np.array([r["rmse"] for r in fold_records])
+
+    print(
+        f"  {'Mean':<22}         "
+        f"{r2_vals.mean():>8.4f} "
+        f"{mae_vals.mean():>10.2f} "
+        f"{rmse_vals.mean():>10.2f}"
+    )
+    print(
+        f"  {'Std':<22}         "
+        f"{r2_vals.std():>8.4f} "
+        f"{mae_vals.std():>10.2f} "
+        f"{rmse_vals.std():>10.2f}"
+    )
+    print("=" * 54 + "\n")
+
+    return pd.DataFrame(fold_records)
 
 
 # ---------------------------------------------------------------------------

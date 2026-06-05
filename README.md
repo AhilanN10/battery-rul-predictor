@@ -22,7 +22,11 @@ The input is a pre-engineered cycle-level feature table derived from the [NASA B
 
 ## Methodology
 
-Raw data is loaded from `Battery_RUL.csv`, column names are normalized to snake_case, and rows with null or negative RUL are dropped. Battery boundaries are detected by finding rows where RUL resets upward. Four derived features are then added: `charge_efficiency_ratio` (discharge time / charging time), `voltage_spread` (max discharge voltage - min charge voltage), `cc_fraction` (constant-current time / charging time), and `discharge_time_rolling_mean_5` (5-cycle rolling mean of discharge time, computed per battery). The dataset is split by battery identity rather than randomly: batteries 0-11 form the training set (12,941 rows) and batteries 12-13 form a completely held-out test set (2,123 rows), ensuring the evaluation measures cross-battery generalization rather than interpolation within a known battery's lifecycle. Three models are trained and compared: a Linear Regression baseline using only `cycle_within_battery` as a single feature, a Random Forest Regressor (200 trees, max depth 10), and an XGBoost Regressor (300 estimators, learning rate 0.05, max depth 6). A fourth ablation model, XGBoost trained without `cycle_within_battery`, isolates the predictive signal carried by the electrochemical sensor features alone.
+Raw data is loaded from `Battery_RUL.csv`, column names are normalized to snake_case, and rows with null or negative RUL are dropped. Battery boundaries are detected by finding rows where RUL resets upward. Four derived features are then added: `charge_efficiency_ratio` (discharge time / charging time), `voltage_spread` (max discharge voltage - min charge voltage), `cc_fraction` (constant-current time / charging time), and `discharge_time_rolling_mean_5` (5-cycle rolling mean of discharge time, computed per battery). The dataset is split by battery identity rather than randomly: batteries 0-11 form the training set (12,941 rows) and batteries 12-13 form a completely held-out test set (2,123 rows), ensuring the evaluation measures cross-battery generalization rather than interpolation within a known battery's lifecycle.
+
+Three columns present in the processed dataset were explicitly excluded from the model feature set: `rul` (the target variable itself), `rul_pct` (RUL normalized per battery, mathematically identical to the target), and `soh` (State of Health, derived as `rul / max(rul)` per battery and therefore a direct linear transform of the target). Including any of these as features would give the model access to the answer during training, inflating all reported metrics. Only raw cycle measurements and engineered ratios derived from voltage and charging data were used as inputs.
+
+Three models are trained and compared: a Linear Regression baseline using only `cycle_within_battery` as a single feature, a Random Forest Regressor (200 trees, max depth 10), and an XGBoost Regressor (300 estimators, learning rate 0.05, max depth 6). A fourth ablation model, XGBoost trained without `cycle_within_battery`, isolates the predictive signal carried by the electrochemical sensor features alone.
 
 ---
 
@@ -38,6 +42,33 @@ Evaluated on the held-out test batteries (12 and 13):
 | XGBoost (no cycle counter) | 0.9447 | 56.68 | 75.82 |
 
 The near-perfect R² of the linear baseline (0.9992 using only `cycle_within_battery`) confirms that RUL in this dataset is structurally dominated by cycle position: knowing where a battery is in its life explains nearly all variance in remaining life. Random Forest and XGBoost match but do not improve on this baseline when the cycle counter is included, because the counter already encodes the signal those models are trying to learn. The no-cycle-counter ablation is the more informative experiment: sensor features alone achieve R² = 0.945 with a MAE of 56.68 cycles, a 10x increase over the full model's 6.30. This quantifies what voltage behavior, discharge duration, and charging phase timing reveal about degradation state independently of knowing the current cycle number, which is the practically relevant question for real-time health monitoring without access to full cycle history.
+
+---
+
+## Evaluation Robustness
+
+Leave-one-battery-out (LOBO) cross-validation was run across all 14 batteries to verify that the fixed test split result was not an artifact of which two batteries were held out.
+
+| Fold (Test Battery) | R² | MAE (cycles) | RMSE |
+|---|---|---|---|
+| Battery 0 | 0.9997 | 4.43 | 5.16 |
+| Battery 1 | 0.9998 | 3.56 | 5.01 |
+| Battery 2 | 0.9995 | 5.72 | 7.32 |
+| Battery 3 | 0.9999 | 2.71 | 3.43 |
+| Battery 4 | 0.9949 | 20.94 | 23.46 |
+| Battery 5 | 0.9994 | 6.34 | 7.54 |
+| Battery 6 | 0.9997 | 3.73 | 5.13 |
+| Battery 7 | 0.9992 | 7.25 | 8.81 |
+| Battery 8 | 0.9996 | 4.18 | 6.04 |
+| Battery 9 | 0.9999 | 2.75 | 3.41 |
+| Battery 10 | 0.9999 | 2.47 | 3.14 |
+| Battery 11 | 0.9994 | 5.70 | 7.88 |
+| Battery 12 | 0.9996 | 5.09 | 6.32 |
+| Battery 13 | 0.9986 | 7.73 | 11.88 |
+| **Mean** | **0.9992** | **5.90** | **7.47** |
+| **Std** | **0.0012** | **4.47** | **4.99** |
+
+13 of 14 folds achieve MAE under 8 cycles, and the mean LOBO MAE of 5.90 cycles is marginally better than the fixed test split result of 6.30, confirming that batteries 12 and 13 were not unusually easy to predict. Battery 4 is the outlier at MAE = 20.94, likely reflecting a degradation profile that differs structurally from the other 13 batteries; its R² of 0.9949 confirms the directional prediction remains correct even as the absolute cycle error increases.
 
 ---
 

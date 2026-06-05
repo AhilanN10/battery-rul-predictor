@@ -1,0 +1,22 @@
+# NASA Battery Degradation ML Project — Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core data processing
+pandas>=2.0.0
+numpy>=1.24.0
+
+# Machine learning
+scikit-learn>=1.3.0
+xgboost>=2.0.0
+
+# Explainability
+shap>=0.43.0
+
+# Web dashboard
+streamlit>=1.30.0
+
+# Visualisation
+plotly>=5.18.0
+
+# Scientific computing
+scipy>=1.11.0
